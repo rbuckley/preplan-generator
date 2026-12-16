@@ -4,15 +4,34 @@ import { useEffect, useMemo, useState } from 'react';
 import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import { MARKERS, MARKER_TYPES, iconSvg } from '../markers';
 import Icon from './Icon';
-import type { Edge, MapMarker, MarkerType, PrePlan } from '../types';
+import type { Edge, ImagerySource, MapMarker, MarkerType, PrePlan } from '../types';
 import { downscale, readFileAsDataUrl, uid } from '../util';
 
 // Two ways to get the overhead view:
 //  1. Upload a screenshot (e.g. Google Maps satellite) and pin icons on it.
-//  2. Live satellite tiles (Esri World Imagery, no API key) with GPS drop.
-// Google tiles can't be used directly without a Maps Platform key; see HANDOFF.md.
-const IMAGERY = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+//  2. Live aerial tiles (no API key) with GPS drop. Two sources, picked per plan:
+//     - Esri World Imagery: worldwide, recent, ~30 cm/px in most places.
+//     - LA County LARIAC6 (winter 2020): ~10 cm/px, LA County only, older.
+// Google tiles are not used: their terms forbid printed output. See HANDOFF.md.
+const IMAGERY: Record<ImagerySource, { name: string; url: string; maxNativeZoom: number; attribution: string }> = {
+  esri: {
+    name: 'Esri (recent)',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    // Esri has zoom 20 imagery over much of metro LA. Where it doesn't, Esri may
+    // serve a gray "not available" tile at 20; drop this back to 19 if so.
+    maxNativeZoom: 20,
+    attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
+  },
+  lariac: {
+    name: 'LA County 2020 (sharpest)',
+    url: 'https://image.gis.lacounty.gov/image/rest/services/LARIAC6/LARIAC6_2020_Winter_WebMercator_RGB/ImageServer/tile/{z}/{y}/{x}',
+    // Source is ~10 cm/px, which is about zoom 21 at this latitude.
+    maxNativeZoom: 21,
+    attribution: 'Imagery © County of Los Angeles, LARIAC6 2020',
+  },
+};
 const LABELS = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}';
+const MAX_ZOOM = 22;
 const REDONDO: [number, number] = [33.8492, -118.3884];
 
 const iconCache = new Map<string, L.DivIcon>();
@@ -123,6 +142,8 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
   const markers = map.markers.filter((m) => (onImage ? m.x !== undefined : m.x === undefined));
   const selected = map.markers.find((m) => m.id === selectedId) ?? null;
 
+  const imagery = IMAGERY[map.imagery ?? 'esri'];
+
   const center = useMemo(() => map.center ?? REDONDO, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setMarkers = (next: MapMarker[]) => onChange({ ...map, markers: next });
@@ -202,6 +223,12 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
               </>
             ) : (
               <>
+                <label className="field narrow">
+                  <span>Imagery</span>
+                  <select value={map.imagery ?? 'esri'} onChange={(e) => onChange({ ...map, imagery: e.target.value as ImagerySource })}>
+                    {(Object.keys(IMAGERY) as ImagerySource[]).map((k) => <option key={k} value={k}>{IMAGERY[k].name}</option>)}
+                  </select>
+                </label>
                 <button type="button" onClick={locate}>Find address</button>
                 <button type="button" onClick={dropAtMe}>Drop at my location</button>
               </>
@@ -236,9 +263,10 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
           onMove={(id, x, y) => patch(id, { x, y })}
         />
       ) : (
-        <MapContainer center={center} zoom={map.zoom} maxZoom={21} className="map" zoomControl={!readOnly}>
-          <TileLayer url={IMAGERY} maxNativeZoom={19} maxZoom={21} attribution="Imagery © Esri, Maxar, Earthstar Geographics" />
-          <TileLayer url={LABELS} maxNativeZoom={19} maxZoom={21} />
+        <MapContainer center={center} zoom={map.zoom} maxZoom={MAX_ZOOM} className="map" zoomControl={!readOnly}>
+          {/* key forces a fresh layer when the source changes */}
+          <TileLayer key={map.imagery ?? 'esri'} url={imagery.url} maxNativeZoom={imagery.maxNativeZoom} maxZoom={MAX_ZOOM} attribution={imagery.attribution} />
+          <TileLayer url={LABELS} maxNativeZoom={19} maxZoom={MAX_ZOOM} />
           <FlyTo target={flyTarget} />
           {!readOnly && (
             <>
