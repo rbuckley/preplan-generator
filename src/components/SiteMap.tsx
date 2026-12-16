@@ -1,6 +1,6 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import { MARKERS, MARKER_TYPES, iconSvg } from '../markers';
 import Icon from './Icon';
@@ -126,6 +126,15 @@ export function ImageBoard({ src, markers, selectedId, onTap, onSelect, onMove, 
   );
 }
 
+function gpsError(err: GeolocationPositionError) {
+  if (err.code === err.PERMISSION_DENIED) {
+    return 'Location is blocked for this site. iPhone: Settings > Privacy & Security > Location Services: on, and Safari Websites: While Using. '
+      + 'Android Chrome: tap the icon left of the address bar > Permissions > Location > Allow. Then reload and try again.';
+  }
+  if (err.code === err.POSITION_UNAVAILABLE) return "The phone couldn't get a position. Turn Location on and try again.";
+  return `GPS failed: ${err.message || 'unknown error'}`;
+}
+
 interface Props {
   plan: PrePlan;
   onChange: (map: PrePlan['map']) => void;
@@ -173,20 +182,76 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
     }
   }
 
+  // Latest map, so a GPS fix that lands seconds later doesn't overwrite edits made meanwhile.
+  const mapRef = useRef(map);
+  mapRef.current = map;
+  const gpsWatch = useRef<number | null>(null);
+  const gpsTimer = useRef<number | undefined>(undefined);
+  const [gpsBusy, setGpsBusy] = useState(false);
+
+  function stopGps() {
+    if (gpsWatch.current !== null) navigator.geolocation.clearWatch(gpsWatch.current);
+    gpsWatch.current = null;
+    window.clearTimeout(gpsTimer.current);
+    setGpsBusy(false);
+  }
+  useEffect(() => () => stopGps(), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Watch for a few seconds and keep the best fix: the first reading on a phone is often
+  // a coarse wifi/cell guess (±100 m+) before the GPS locks.
   function dropAtMe() {
-    if (!placing) return setStatus('Pick an icon first, then drop it at your location.');
-    if (!navigator.geolocation) return setStatus('No GPS on this device.');
-    setStatus('Getting GPS fix…');
-    navigator.geolocation.getCurrentPosition(
+    if (gpsBusy) {
+      stopGps();
+      return setStatus('GPS cancelled.');
+    }
+    const type = placing;
+    if (!type) return setStatus('Pick an icon below first, then tap "Drop at my location".');
+    if (!window.isSecureContext) return setStatus('GPS only works over https.');
+    if (!('geolocation' in navigator)) return setStatus('This browser has no location access.');
+
+    const GOOD_M = 15; // drop immediately once the fix is this tight
+    const SETTLE_MS = 10000; // otherwise drop the best fix seen by now
+    const GIVE_UP_MS = 30000;
+    const started = Date.now();
+    let best: GeolocationPosition | null = null;
+
+    const finish = (pos: GeolocationPosition) => {
+      stopGps();
+      const ll: [number, number] = [pos.coords.latitude, pos.coords.longitude];
+      const m = mapRef.current;
+      const marker: MapMarker = { id: uid(), type, label: '', note: '', lat: ll[0], lng: ll[1] };
+      onChange({ ...m, markers: [...m.markers, marker] });
+      setSelectedId(marker.id);
+      setPlacing(null);
+      setFlyTarget(ll);
+      const acc = Math.round(pos.coords.accuracy);
+      setStatus(`Dropped (GPS ±${acc} m).${acc > 25 ? ' Weak fix.' : ''} Drag the icon to fine-tune.`);
+    };
+
+    setGpsBusy(true);
+    setStatus('Getting GPS fix… (tap again to cancel)');
+    gpsWatch.current = navigator.geolocation.watchPosition(
       (pos) => {
-        const ll: [number, number] = [pos.coords.latitude, pos.coords.longitude];
-        add({ lat: ll[0], lng: ll[1] });
-        setFlyTarget(ll);
-        setStatus(`Dropped (GPS ±${Math.round(pos.coords.accuracy)} m). Drag to fine-tune.`);
+        if (!best || pos.coords.accuracy < best.coords.accuracy) best = pos;
+        if (best.coords.accuracy <= GOOD_M || Date.now() - started >= SETTLE_MS) return finish(best);
+        setStatus(`GPS ±${Math.round(best.coords.accuracy)} m, waiting for a tighter fix… (tap again to cancel)`);
       },
-      (err) => setStatus(`GPS failed: ${err.message}`),
-      { enableHighAccuracy: true, timeout: 15000 },
+      (err) => {
+        // Timeouts on a single reading are normal while the GPS locks; the overall timer handles giving up.
+        if (err.code === err.TIMEOUT) return;
+        stopGps();
+        setStatus(gpsError(err));
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: GIVE_UP_MS },
     );
+    // Watch callbacks only fire on a new reading, so a timer settles on the best fix seen
+    // (or gives up) if the readings stall.
+    gpsTimer.current = window.setTimeout(function tick() {
+      if (best) return finish(best);
+      if (Date.now() - started < GIVE_UP_MS) return void (gpsTimer.current = window.setTimeout(tick, 1000));
+      stopGps();
+      setStatus('No GPS fix after 30 s. Check that Location is on, step away from the building, and try again.');
+    }, SETTLE_MS);
   }
 
   async function uploadBase(file: File | undefined) {
@@ -230,7 +295,9 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
                   </select>
                 </label>
                 <button type="button" onClick={locate}>Find address</button>
-                <button type="button" onClick={dropAtMe}>Drop at my location</button>
+                <button type="button" className={gpsBusy ? 'active' : ''} onClick={dropAtMe}>
+                  {gpsBusy ? 'Getting GPS… (cancel)' : 'Drop at my location'}
+                </button>
               </>
             )}
           </div>
@@ -239,7 +306,7 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
               Tip: screenshot the Google Maps satellite view and upload it here, or use the live map below.
             </p>
           )}
-          {status && <span className="muted">{status}</span>}
+          {status && <p className="status" role="status">{status}</p>}
           <div className="palette">
             {MARKER_TYPES.map((t) => (
               <button type="button" key={t} className={placing === t ? 'active' : ''} onClick={() => setPlacing(placing === t ? null : t)}>
