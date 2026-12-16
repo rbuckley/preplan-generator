@@ -74,6 +74,18 @@ function FlyTo({ target }: { target: [number, number] | null }) {
   return null;
 }
 
+// Leaflet measures its container once. When the map starts inside a collapsed
+// section it measures 0x0, so re-measure whenever the container's size changes.
+function KeepSized() {
+  const map = useMap();
+  useEffect(() => {
+    const ro = new ResizeObserver(() => map.invalidateSize());
+    ro.observe(map.getContainer());
+    return () => ro.disconnect();
+  }, [map]);
+  return null;
+}
+
 // Overhead image with icons pinned by fractional x/y, so they stay put at any screen size.
 export function ImageBoard({ src, markers, selectedId, onTap, onSelect, onMove, readOnly, showLabels }: {
   src: string;
@@ -347,6 +359,7 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
           {/* key forces a fresh layer when the source changes */}
           <TileLayer key={map.imagery ?? 'esri'} url={imagery.url} maxNativeZoom={imagery.maxNativeZoom} maxZoom={MAX_ZOOM} attribution={imagery.attribution} />
           <TileLayer url={LABELS} maxNativeZoom={19} maxZoom={MAX_ZOOM} />
+          <KeepSized />
           <FlyTo target={flyTarget} />
           {!readOnly && (
             <>

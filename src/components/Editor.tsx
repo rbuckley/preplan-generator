@@ -22,8 +22,9 @@ function Field({ plan, set, k, label, multiline, placeholder }: {
   );
 }
 
+// Sections start collapsed; tap a title to open it.
 const Section = ({ title, children }: { title: string; children: ReactNode }) => (
-  <details open className="section">
+  <details className="section">
     <summary>{title}</summary>
     <div className="section-body">{children}</div>
   </details>
