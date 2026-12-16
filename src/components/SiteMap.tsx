@@ -1,7 +1,7 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet';
+import { Circle, CircleMarker, MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import { MARKERS, MARKER_TYPES, iconSvg } from '../markers';
 import Icon from './Icon';
 import type { Edge, ImagerySource, MapMarker, MarkerType, PrePlan } from '../types';
@@ -72,6 +72,36 @@ function FlyTo({ target }: { target: [number, number] | null }) {
     if (target) map.setView(target, Math.max(map.getZoom(), 19));
   }, [target, map]);
   return null;
+}
+
+// Map-corner "center on me" button. Stops taps reaching the map, so it never drops an icon.
+function LocateButton({ busy, onClick }: { busy: boolean; onClick: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (ref.current) {
+      L.DomEvent.disableClickPropagation(ref.current);
+      L.DomEvent.disableScrollPropagation(ref.current);
+    }
+  }, []);
+  return (
+    <div className="leaflet-top leaflet-right" ref={ref}>
+      <div className="leaflet-control leaflet-bar">
+        <button
+          type="button"
+          className={'locate-btn' + (busy ? ' busy' : '')}
+          title={busy ? 'Getting GPS… tap to cancel' : 'Center map on my location'}
+          aria-label={busy ? 'Getting GPS, tap to cancel' : 'Center map on my location'}
+          onClick={onClick}
+        >
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" fill="currentColor" />
+            <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="2" />
+            <path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke="currentColor" strokeWidth="2" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  );
 }
 
 // Leaflet measures its container once. When the map starts inside a collapsed
@@ -199,53 +229,52 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
   mapRef.current = map;
   const gpsWatch = useRef<number | null>(null);
   const gpsTimer = useRef<number | undefined>(undefined);
-  const [gpsBusy, setGpsBusy] = useState(false);
+  const [gpsBusy, setGpsBusy] = useState<'drop' | 'center' | null>(null);
+  // Where the phone is, shown as a blue dot. Not saved and not printed.
+  const [me, setMe] = useState<{ ll: [number, number]; acc: number } | null>(null);
 
   function stopGps() {
     if (gpsWatch.current !== null) navigator.geolocation.clearWatch(gpsWatch.current);
     gpsWatch.current = null;
     window.clearTimeout(gpsTimer.current);
-    setGpsBusy(false);
+    setGpsBusy(null);
   }
   useEffect(() => () => stopGps(), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Watch for a few seconds and keep the best fix: the first reading on a phone is often
-  // a coarse wifi/cell guess (±100 m+) before the GPS locks.
-  function dropAtMe() {
-    if (gpsBusy) {
-      stopGps();
-      return setStatus('GPS cancelled.');
-    }
-    const type = placing;
-    if (!type) return setStatus('Pick an icon below first, then tap "Drop at my location".');
-    if (!window.isSecureContext) return setStatus('GPS only works over https.');
-    if (!('geolocation' in navigator)) return setStatus('This browser has no location access.');
+  // a coarse wifi/cell guess (±100 m+) before the GPS locks. onBetter gets each improvement,
+  // onDone the final fix. Returns false if GPS can't start.
+  function getBestFix(
+    mode: 'drop' | 'center',
+    onBetter: (pos: GeolocationPosition) => void,
+    onDone: (pos: GeolocationPosition) => void,
+  ) {
+    if (!window.isSecureContext) return void setStatus('GPS only works over https.');
+    if (!('geolocation' in navigator)) return void setStatus('This browser has no location access.');
 
-    const GOOD_M = 15; // drop immediately once the fix is this tight
-    const SETTLE_MS = 10000; // otherwise drop the best fix seen by now
+    const GOOD_M = 15; // done as soon as the fix is this tight
+    const SETTLE_MS = 10000; // otherwise use the best fix seen by now
     const GIVE_UP_MS = 30000;
     const started = Date.now();
     let best: GeolocationPosition | null = null;
-
     const finish = (pos: GeolocationPosition) => {
       stopGps();
-      const ll: [number, number] = [pos.coords.latitude, pos.coords.longitude];
-      const m = mapRef.current;
-      const marker: MapMarker = { id: uid(), type, label: '', note: '', lat: ll[0], lng: ll[1] };
-      onChange({ ...m, markers: [...m.markers, marker] });
-      setSelectedId(marker.id);
-      setPlacing(null);
-      setFlyTarget(ll);
-      const acc = Math.round(pos.coords.accuracy);
-      setStatus(`Dropped (GPS ±${acc} m).${acc > 25 ? ' Weak fix.' : ''} Drag the icon to fine-tune.`);
+      setMe({ ll: [pos.coords.latitude, pos.coords.longitude], acc: pos.coords.accuracy });
+      onDone(pos);
     };
 
-    setGpsBusy(true);
+    setGpsBusy(mode);
     setStatus('Getting GPS fix… (tap again to cancel)');
     gpsWatch.current = navigator.geolocation.watchPosition(
       (pos) => {
-        if (!best || pos.coords.accuracy < best.coords.accuracy) best = pos;
+        if (best && pos.coords.accuracy >= best.coords.accuracy) {
+          if (Date.now() - started >= SETTLE_MS) finish(best);
+          return;
+        }
+        best = pos;
         if (best.coords.accuracy <= GOOD_M || Date.now() - started >= SETTLE_MS) return finish(best);
+        setMe({ ll: [pos.coords.latitude, pos.coords.longitude], acc: pos.coords.accuracy });
+        onBetter(best);
         setStatus(`GPS ±${Math.round(best.coords.accuracy)} m, waiting for a tighter fix… (tap again to cancel)`);
       },
       (err) => {
@@ -264,6 +293,38 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
       stopGps();
       setStatus('No GPS fix after 30 s. Check that Location is on, step away from the building, and try again.');
     }, SETTLE_MS);
+  }
+
+  function cancelGps() {
+    stopGps();
+    setStatus('GPS cancelled.');
+  }
+
+  function dropAtMe() {
+    if (gpsBusy) return cancelGps();
+    const type = placing;
+    if (!type) return setStatus('Pick an icon below first, then tap "Drop at my location".');
+    getBestFix('drop', () => {}, (pos) => {
+      const ll: [number, number] = [pos.coords.latitude, pos.coords.longitude];
+      const m = mapRef.current;
+      const marker: MapMarker = { id: uid(), type, label: '', note: '', lat: ll[0], lng: ll[1] };
+      onChange({ ...m, markers: [...m.markers, marker] });
+      setSelectedId(marker.id);
+      setPlacing(null);
+      setFlyTarget(ll);
+      const acc = Math.round(pos.coords.accuracy);
+      setStatus(`Dropped (GPS ±${acc} m).${acc > 25 ? ' Weak fix.' : ''} Drag the icon to fine-tune.`);
+    });
+  }
+
+  // Center right away on the first reading, then follow it as the fix tightens.
+  function centerOnMe() {
+    if (gpsBusy) return cancelGps();
+    const go = (pos: GeolocationPosition) => setFlyTarget([pos.coords.latitude, pos.coords.longitude]);
+    getBestFix('center', go, (pos) => {
+      go(pos);
+      setStatus(`Centered on you (GPS ±${Math.round(pos.coords.accuracy)} m).`);
+    });
   }
 
   async function uploadBase(file: File | undefined) {
@@ -307,8 +368,8 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
                   </select>
                 </label>
                 <button type="button" onClick={locate}>Find address</button>
-                <button type="button" className={gpsBusy ? 'active' : ''} onClick={dropAtMe}>
-                  {gpsBusy ? 'Getting GPS… (cancel)' : 'Drop at my location'}
+                <button type="button" className={gpsBusy === 'drop' ? 'active' : ''} onClick={dropAtMe}>
+                  {gpsBusy === 'drop' ? 'Getting GPS… (cancel)' : 'Drop at my location'}
                 </button>
               </>
             )}
@@ -361,6 +422,13 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
           <TileLayer url={LABELS} maxNativeZoom={19} maxZoom={MAX_ZOOM} />
           <KeepSized />
           <FlyTo target={flyTarget} />
+          {!readOnly && <LocateButton busy={gpsBusy === 'center'} onClick={centerOnMe} />}
+          {!readOnly && me && (
+            <>
+              <Circle center={me.ll} radius={me.acc} interactive={false} pathOptions={{ color: '#1a73e8', weight: 1, fillOpacity: 0.12 }} />
+              <CircleMarker center={me.ll} radius={7} interactive={false} pathOptions={{ color: '#fff', weight: 2, fillColor: '#1a73e8', fillOpacity: 1 }} />
+            </>
+          )}
           {!readOnly && (
             <>
               <TrackView onView={(c, z) => onChange({ ...map, center: c, zoom: z })} />
