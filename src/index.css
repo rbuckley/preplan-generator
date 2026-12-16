@@ -56,6 +56,7 @@ table.floors td { padding: 2px; }
 .palette { display: flex; flex-wrap: wrap; gap: 6px; }
 .palette button { min-height: 36px; padding: 4px 8px; font-size: 0.85em; }
 .hint { margin: 0; color: var(--red); font-size: 0.9em; }
+.leaflet-control-attribution { font-size: 10px; line-height: 1.3; padding: 0 4px; background: rgba(255,255,255,0.65) !important; color: #323232; }
 .leaflet-bar .locate-btn { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 4px; background: #fff; color: #333; }
 .leaflet-bar .locate-btn.busy { color: #1a73e8; animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.4; } }
@@ -123,6 +124,7 @@ table.grid thead th { background: #eee; }
   .sheets { zoom: 1 !important; }
   .sheet { margin: 0; page-break-after: always; break-after: page; }
   .sheet:last-child { page-break-after: auto; break-after: auto; }
-  .leaflet-control-container { display: none; }
+  .leaflet-control-container > :not(.leaflet-bottom) { display: none; }
+  .leaflet-control-attribution { font-size: 6pt !important; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

@@ -1,7 +1,7 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Circle, CircleMarker, MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet';
+import { AttributionControl, Circle, CircleMarker, MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import { MARKERS, MARKER_TYPES, iconSvg } from '../markers';
 import Icon from './Icon';
 import type { Edge, ImagerySource, MapMarker, MarkerType, PrePlan } from '../types';
@@ -20,14 +20,14 @@ const IMAGERY: Record<ImagerySource, { name: string; url: string; maxNativeZoom:
     // Esri has zoom 20 imagery over much of metro LA. Where it doesn't, Esri may
     // serve a gray "not available" tile at 20; drop this back to 19 if so.
     maxNativeZoom: 20,
-    attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
+    attribution: 'Esri, Maxar, Earthstar Geographics',
   },
   lariac: {
     name: 'LA County 2020 (sharpest)',
     url: 'https://image.gis.lacounty.gov/image/rest/services/LARIAC6/LARIAC6_2020_Winter_WebMercator_RGB/ImageServer/tile/{z}/{y}/{x}',
     // Source is ~10 cm/px, which is about zoom 21 at this latitude.
     maxNativeZoom: 21,
-    attribution: 'Imagery © County of Los Angeles, LARIAC6 2020',
+    attribution: 'LA County LARIAC 2020',
   },
 };
 const LABELS = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}';
@@ -416,10 +416,14 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
           doubleClickZoom={!readOnly}
           boxZoom={!readOnly}
           keyboard={!readOnly}
+          attributionControl={false}
         >
+          {/* Esri's terms require "Powered by Esri" plus the data sources, visible on the map.
+              No "Leaflet" prefix; kept small and bottom-left, clear of the print date stamp. */}
+          <AttributionControl position="bottomleft" prefix={false} />
           {/* key forces a fresh layer when the source changes */}
           <TileLayer key={map.imagery ?? 'esri'} url={imagery.url} maxNativeZoom={imagery.maxNativeZoom} maxZoom={MAX_ZOOM} attribution={imagery.attribution} />
-          <TileLayer url={LABELS} maxNativeZoom={19} maxZoom={MAX_ZOOM} />
+          <TileLayer url={LABELS} maxNativeZoom={19} maxZoom={MAX_ZOOM} attribution="Powered by Esri" />
           <KeepSized />
           <FlyTo target={flyTarget} />
           {!readOnly && <LocateButton busy={gpsBusy === 'center'} onClick={centerOnMe} />}
