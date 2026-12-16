@@ -92,7 +92,7 @@ export function ImageBoard({ src, markers, selectedId, onTap, onSelect, onMove, 
   };
   return (
     <div
-      className="image-board"
+      className={'image-board' + (readOnly ? ' read-only' : '')}
       onPointerMove={(e) => {
         if (!drag) return;
         const [x, y] = frac(e, e.currentTarget);
@@ -263,7 +263,20 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
           onMove={(id, x, y) => patch(id, { x, y })}
         />
       ) : (
-        <MapContainer center={center} zoom={map.zoom} maxZoom={MAX_ZOOM} className="map" zoomControl={!readOnly}>
+        <MapContainer
+          center={center}
+          zoom={map.zoom}
+          maxZoom={MAX_ZOOM}
+          className="map"
+          zoomControl={!readOnly}
+          // Read-only (print sheet): lock the view to the saved center/zoom.
+          dragging={!readOnly}
+          touchZoom={!readOnly}
+          scrollWheelZoom={!readOnly}
+          doubleClickZoom={!readOnly}
+          boxZoom={!readOnly}
+          keyboard={!readOnly}
+        >
           {/* key forces a fresh layer when the source changes */}
           <TileLayer key={map.imagery ?? 'esri'} url={imagery.url} maxNativeZoom={imagery.maxNativeZoom} maxZoom={MAX_ZOOM} attribution={imagery.attribution} />
           <TileLayer url={LABELS} maxNativeZoom={19} maxZoom={MAX_ZOOM} />
