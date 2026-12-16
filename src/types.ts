@@ -119,6 +119,9 @@ export interface PrePlan {
     zoom: number;
     baseImage?: string; // overhead screenshot (e.g. Google satellite) to annotate
     northEdge?: Edge; // default 'top'
+    imagery?: ImagerySource; // live-map tiles, default 'esri'
     markers: MapMarker[];
   };
 }
+
+export type ImagerySource = 'esri' | 'lariac';
