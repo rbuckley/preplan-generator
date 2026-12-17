@@ -32,6 +32,12 @@ const IMAGERY: Record<ImagerySource, { name: string; url: string; maxNativeZoom:
 };
 const LABELS = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}';
 const MAX_ZOOM = 22;
+// Finer zoom than Leaflet's whole-level default. Pinch and wheel settle on quarter
+// levels; the +/- buttons step half a level. The saved zoom can be fractional, so the
+// print map must use the same snap or it would round the view.
+const ZOOM_SNAP = 0.25;
+const ZOOM_DELTA = 0.5;
+const WHEEL_PX_PER_LEVEL = 120; // default 60: one mouse-wheel notch ~ half a level
 const REDONDO: [number, number] = [33.8492, -118.3884];
 
 const iconCache = new Map<string, L.DivIcon>();
@@ -407,6 +413,9 @@ export default function SiteMap({ plan, onChange, readOnly }: Props) {
           center={center}
           zoom={map.zoom}
           maxZoom={MAX_ZOOM}
+          zoomSnap={ZOOM_SNAP}
+          zoomDelta={ZOOM_DELTA}
+          wheelPxPerZoomLevel={WHEEL_PX_PER_LEVEL}
           className="map"
           zoomControl={!readOnly}
           // Read-only (print sheet): lock the view to the saved center/zoom.
